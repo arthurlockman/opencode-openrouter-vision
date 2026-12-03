@@ -5,6 +5,21 @@
   "type": "module",
   "license": "MIT",
   "author": "Arthur Rosa",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "openrouter",
+    "vision",
+    "multimodal"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arthurlockman/opencode-openrouter-vision.git"
+  },
+  "homepage": "https://github.com/arthurlockman/opencode-openrouter-vision#readme",
+  "bugs": {
+    "url": "https://github.com/arthurlockman/opencode-openrouter-vision/issues"
+  },
   "exports": {
     ".": "./src/index.ts"
   },
