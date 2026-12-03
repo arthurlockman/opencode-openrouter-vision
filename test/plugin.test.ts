@@ -31,7 +31,7 @@ function harness(input: {
   baseURL: string
 }) {
   const values = new Map<string, unknown>()
-  let hook: ((event: any) => Promise<void>) | undefined
+  const hooks = new Map<string, (event: any) => Promise<void>>()
   const ctx = {
     options: input.options,
     provider: {
@@ -66,8 +66,8 @@ function harness(input: {
       scan: async () => ({ entries: [] }),
     },
     session: {
-      hook: async (_name: string, callback: (event: any) => Promise<void>) => {
-        hook = callback
+      hook: async (name: string, callback: (event: any) => Promise<void>) => {
+        hooks.set(name, callback)
         return { dispose: async () => {} }
       },
     },
@@ -80,8 +80,10 @@ function harness(input: {
 
   return {
     ctx,
-    run: async (event: any) => {
-      if (!hook) throw new Error("context hook was not registered")
+    hooks: () => [...hooks.keys()],
+    run: async (event: any, name = "context") => {
+      const hook = hooks.get(name)
+      if (!hook) throw new Error(`${name} hook was not registered`)
       await hook(event)
     },
   }
@@ -115,23 +117,31 @@ describe("plugin context hook", () => {
       },
     })
 
-    const { ctx, run } = harness({
+    const { ctx, run, hooks } = harness({
       options: { model: "vision" },
       models,
       baseURL: `http://127.0.0.1:${server.port}/api/v1`,
     })
     const cleanup = await plugin.setup(ctx)
-    const message = imageMessage()
+    expect(hooks()).toEqual(["context", "compaction", "generate"])
+    const first = imageMessage()
+    const second = imageMessage()
 
-    await run({ model: { providerID: "openrouter", id: "text-only" }, messages: [message] })
+    await run({ model: { providerID: "openrouter", id: "text-only" }, messages: [first, second] })
 
     expect(requests).toBe(1)
     expect(requestBody.model).toBe("google/gemini-2.5-flash")
-    expect((message.content[1] as any).type).toBe("text")
-    expect((message.content[1] as any).text).toContain("The image shows a TypeError.")
-    expect((message.content[1] as any).text).toContain('name="error.png"')
+    for (const message of [first, second]) {
+      expect((message.content[1] as any).type).toBe("text")
+      expect((message.content[1] as any).text).toContain("The image shows a TypeError.")
+      expect((message.content[1] as any).text).toContain('name="error.png"')
+    }
 
-    await run({ model: { providerID: "openrouter", id: "text-only" }, messages: [message] })
+    // A later request with the same image bytes reuses the persisted description.
+    await run({
+      model: { providerID: "openrouter", id: "text-only" },
+      messages: [imageMessage()],
+    })
     expect(requests).toBe(1)
 
     await cleanup?.()

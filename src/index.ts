@@ -11,6 +11,11 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+interface RequestLike {
+  readonly model: { readonly providerID: string; readonly id: string }
+  readonly messages: unknown
+}
+
 export default Plugin.define({
   id: "openrouter-vision",
   async setup(ctx) {
@@ -37,8 +42,11 @@ export default Plugin.define({
       return connection
     }
 
-    const getCache = (resolved: ResolvedProvider): DescriptionCache => {
-      const key = `${resolved.providerID}/${resolved.modelID}`
+    const getCache = async (): Promise<DescriptionCache> => {
+      // Resolve the catalog entry when possible so aliases share the cache of their
+      // upstream model. This does not require provider credentials.
+      const model = await catalog.get(options.provider, configuredModel)
+      const key = `${options.provider}/${model?.modelID ?? configuredModel}`
       if (!cacheState || cacheState.key !== key) {
         cacheState = {
           key,
@@ -48,9 +56,13 @@ export default Plugin.define({
       return cacheState.cache
     }
 
+    const lookup = async (image: ImageInput): Promise<string | undefined> => {
+      return (await getCache()).get(image)
+    }
+
     const describe = async (image: ImageInput): Promise<string> => {
-      const resolved = await getConnection()
-      return getCache(resolved).describe(image, () =>
+      const [resolved, cache] = await Promise.all([getConnection(), getCache()])
+      return cache.describe(image, () =>
         requestVisionDescription(
           {
             baseURL: resolved.baseURL,
@@ -70,7 +82,7 @@ export default Plugin.define({
       )
     }
 
-    const registration = await ctx.session.hook("context", async (event) => {
+    const handleRequest = async (event: RequestLike) => {
       try {
         const model = await catalog.get(event.model.providerID, event.model.id)
         if (!model || supportsImage(model)) return
@@ -79,12 +91,21 @@ export default Plugin.define({
           modelLabel: configuredLabel,
           maxImages: options.maxImagesPerRequest,
           maxImageBytes: options.maxImageBytes,
+          lookup,
           describe,
         })
       } catch (error) {
         console.error(`[openrouter-vision] ${errorMessage(error)}`)
       }
-    })
+    }
+
+    // Compaction and transient generation requests can also replay stored images.
+    // Title requests have no image content, so they do not need the transform.
+    const registrations = [
+      await ctx.session.hook("context", handleRequest),
+      await ctx.session.hook("compaction", handleRequest),
+      await ctx.session.hook("generate", handleRequest),
+    ]
 
     const controller = new AbortController()
     void (async () => {
@@ -112,7 +133,7 @@ export default Plugin.define({
 
     return async () => {
       controller.abort()
-      await registration.dispose()
+      await Promise.all(registrations.map((registration) => registration.dispose()))
     }
   },
 })

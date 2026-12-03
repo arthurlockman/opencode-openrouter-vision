@@ -77,7 +77,7 @@ describe("OpenRouter client", () => {
     server = Bun.serve({
       port: 0,
       fetch() {
-        return Response.json({ error: { message: "Invalid model" } }, { status: 401 })
+        return Response.json({ error: { message: "Invalid key secret-key" } }, { status: 401 })
       },
     })
 
@@ -88,8 +88,26 @@ describe("OpenRouter client", () => {
     })
     const error = await request.catch((value) => value)
     expect(error).toBeInstanceOf(OpenRouterError)
-    expect(error).toMatchObject({ status: 401, message: expect.stringContaining("Invalid model") })
+    expect(error).toMatchObject({ status: 401, message: expect.stringContaining("Invalid key [redacted]") })
     expect(String(error).includes("secret-key")).toBe(false)
+  })
+
+  test("times out slow requests", async () => {
+    server = Bun.serve({
+      port: 0,
+      async fetch() {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        return Response.json({ choices: [{ message: { content: "too late" } }] })
+      },
+    })
+
+    const request = requestVisionDescription(
+      { ...config(server.port!), timeout: 10 },
+      { prompt: "Describe", imageURL: "data:image/png;base64,AAAA", extraBody: {} },
+    )
+    const error = await request.catch((value) => value)
+    expect(error).toBeInstanceOf(OpenRouterError)
+    expect(String(error)).toContain("timed out")
   })
 
   test("parses text-part responses and rejects empty content", () => {

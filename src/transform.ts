@@ -14,12 +14,15 @@ export interface TransformOptions {
   readonly modelLabel: string
   readonly maxImages: number
   readonly maxImageBytes: number
+  /** Returns an already-cached description, if one exists. Cached images do not consume the request budget. */
+  readonly lookup?: (image: ImageInput) => Promise<string | undefined>
   readonly describe: (image: ImageInput) => Promise<string>
 }
 
 export interface TransformStats {
   images: number
   described: number
+  cached: number
   failed: number
   omitted: number
 }
@@ -37,8 +40,9 @@ export async function replaceImages(
   messages: unknown,
   options: TransformOptions,
 ): Promise<TransformStats> {
-  const stats: TransformStats = { images: 0, described: 0, failed: 0, omitted: 0 }
+  const stats: TransformStats = { images: 0, described: 0, cached: 0, failed: 0, omitted: 0 }
   if (!Array.isArray(messages)) return stats
+  let attempted = 0
 
   const replace = async (
     content: unknown[],
@@ -47,12 +51,6 @@ export async function replaceImages(
     extract: () => ImageExtraction,
   ) => {
     stats.images++
-    if (stats.images > options.maxImages) {
-      content[index] = { type: "text", text: formatOmitted(source, options.maxImages) }
-      stats.omitted++
-      return
-    }
-
     const extracted = extract()
     if (extracted.type === "unsupported") {
       content[index] = {
@@ -62,6 +60,24 @@ export async function replaceImages(
       stats.failed++
       return
     }
+
+    const cached = await options.lookup?.(extracted.image).catch(() => undefined)
+    if (cached !== undefined) {
+      content[index] = {
+        type: "text",
+        text: formatDescription(source, options.modelLabel, cached),
+      }
+      stats.described++
+      stats.cached++
+      return
+    }
+
+    if (attempted >= options.maxImages) {
+      content[index] = { type: "text", text: formatOmitted(source, options.maxImages) }
+      stats.omitted++
+      return
+    }
+    attempted++
 
     try {
       const description = await options.describe(extracted.image)

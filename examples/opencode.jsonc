@@ -1,0 +1,18 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "opencode-openrouter-vision",
+      "options": {
+        // The OpenCode provider that supplies OpenRouter credentials.
+        "provider": "openrouter",
+        // Required: an OpenRouter model with image input support.
+        "model": "google/gemini-2.5-flash",
+        "maxTokens": 1200,
+        "timeout": 60000,
+        "cache": true,
+        "maxImagesPerRequest": 4
+      }
+    }
+  ]
+}

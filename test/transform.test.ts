@@ -51,7 +51,7 @@ describe("replaceImages", () => {
       },
     })
 
-    expect(stats).toEqual({ images: 2, described: 2, failed: 0, omitted: 0 })
+    expect(stats).toEqual({ images: 2, described: 2, cached: 0, failed: 0, omitted: 0 })
     expect(seen.map((image) => [image.name, image.origin])).toEqual([
       ["error.png", "attachment"],
       ["photo.jpg", "tool"],
@@ -90,6 +90,26 @@ describe("replaceImages", () => {
     expect((messages[0]!.content[0] as any).type).toBe("media")
   })
 
+  test("cached images do not consume the per-request vision budget", async () => {
+    const messages = [{ role: "user", content: [media("one.png", png), media("two.png", jpeg)] }]
+    const described: string[] = []
+    const stats = await replaceImages(messages, {
+      modelLabel: "openrouter/vision",
+      maxImages: 1,
+      maxImageBytes: 1024,
+      lookup: async (image) => (image.name === "one.png" ? "Cached description." : undefined),
+      describe: async (image) => {
+        described.push(image.name!)
+        return "New description."
+      },
+    })
+
+    expect(stats).toEqual({ images: 2, described: 2, cached: 1, failed: 0, omitted: 0 })
+    expect(described).toEqual(["two.png"])
+    expect((messages[0]!.content[0] as any).text).toContain("Cached description.")
+    expect((messages[0]!.content[1] as any).text).toContain("New description.")
+  })
+
   test("turns failures into text and enforces the image limit", async () => {
     const messages = [
       { role: "user", content: [media("one.png", png), media("two.png", png), media("three.png", png)] },
@@ -102,7 +122,7 @@ describe("replaceImages", () => {
         throw new Error("rate limited")
       },
     })
-    expect(stats).toEqual({ images: 3, described: 0, failed: 2, omitted: 1 })
+    expect(stats).toEqual({ images: 3, described: 0, cached: 0, failed: 2, omitted: 1 })
     expect((messages[0]!.content[0] as any).text).toContain("rate limited")
     expect((messages[0]!.content[2] as any).text).toContain("per-request limit of 2")
   })
